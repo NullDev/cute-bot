@@ -50,6 +50,10 @@ create table if not exists turf_days (
     games     integer not null default 0,
     primary key (player_id, day)
 );
+create table if not exists turf_backfill (
+    clan_id    integer primary key,
+    oldest_day integer not null
+);
 create table if not exists turf_watch_state (
     day        integer not null,
     map_id     integer not null,

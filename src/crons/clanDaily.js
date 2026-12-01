@@ -3,7 +3,7 @@ import { config } from "../../config/config.js";
 import { api, turfDay } from "../service/clan/krunkerApi.js";
 import { getClanDb } from "../service/clan/db.js";
 import { fetchRoster } from "../service/clan/roster.js";
-import { runSnapshot, backfillTurf, hasSnapshotForDay } from "../service/clan/snapshot.js";
+import { runSnapshot, backfillTurf, backfillTurfHistory, hasSnapshotForDay } from "../service/clan/snapshot.js";
 import { runClanSync } from "../service/clan/sync.js";
 import { allClans, mainGuildId, isMainGuild } from "../service/clan/clans.js";
 import { checkPendingJoins } from "../service/clan/pendingJoins.js";
@@ -64,6 +64,9 @@ const clanDaily = async function(client, { force = false } = {}){
         if (isMainGuild(clan.discord)) mainRoster = roster;
         if (snapshotToday) await step(`snapshot ${clan.name}`, () => runSnapshot(db, api, roster, { guildId: clan.discord, day }));
         await step(`turf ${clan.name}`, () => backfillTurf(db, api, clan.id, from, day));
+        // older turf for the all-time column of the review: a slice per night until the season start is reached
+        const history = await step(`turf history ${clan.name}`, () => backfillTurfHistory(db, api, clan.id, { startDay: from }));
+        if (history?.days) Log.info(`[CLAN] Turf history of ${clan.name}: ${history.days} days read, ${history.done ? "complete" : `back to day ${history.oldestDay}`}`);
     }
 
     if (!mainRoster) return;

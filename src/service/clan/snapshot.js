@@ -128,6 +128,46 @@ export const backfillTurf = async function(db, api, clanId, fromDay, toDay){
 };
 
 /**
+ * Walk the turf history of a clan backwards towards the season start (day 0), a bounded number of days per call.
+ * Progress is stored per clan, and a day that fails stops the walk so it is retried next time instead of being skipped.
+ * Every request goes through the spaced, rate-limit aware client; pauseMs adds extra room on top, since nothing waits on this.
+ *
+ * @param {import("better-sqlite3").Database} db
+ * @param {import("./krunkerApi.js").KrunkerApi} api
+ * @param {number} clanId
+ * @param {{ startDay: number, maxDays?: number, pauseMs?: number, sleep?: (ms: number) => Promise<void> }} options
+ *   startDay: first day that is already covered by the nightly window, the walk begins the day before
+ * @return {Promise<{ days: number, rows: number, oldestDay: number, done: boolean }>}
+ */
+export const backfillTurfHistory = async function(db, api, clanId, { startDay, maxDays = 100, pauseMs = 800, sleep = ms => new Promise(r => setTimeout(r, ms)) }){
+    let oldest = db.prepare("select oldest_day from turf_backfill where clan_id = ?").get(clanId)?.oldest_day ?? startDay;
+    const save = db.prepare("insert into turf_backfill (clan_id, oldest_day) values (?, ?) on conflict (clan_id) do update set oldest_day = excluded.oldest_day");
+    let days = 0;
+    let rows = 0;
+    while (oldest > 0 && days < maxDays){
+        const day = oldest - 1;
+        let players;
+        try {
+            players = await api.getTurfPlayers(clanId, day);
+        }
+        catch (e){
+            Log.warn(`[CLAN] Turf history day ${day} failed, resuming there next run: ${e instanceof Error ? e.message : String(e)}`);
+            break;
+        }
+        for (const r of players){
+            upsertTurfDay(db, { playerId: r.player_id, day, kills: r.kills, deaths: r.deaths, games: r.games });
+            rememberName(db, r.player_id, r.player_name);
+            rows++;
+        }
+        oldest = day;
+        days++;
+        save.run(clanId, oldest);
+        if (pauseMs > 0 && oldest > 0) await sleep(pauseMs);
+    }
+    return { days, rows, oldestDay: oldest, done: oldest <= 0 };
+};
+
+/**
  * Re-read the two last completed turf days before a review, so it never scores a day the nightly run saw half-played
  *
  * @param {import("better-sqlite3").Database} db

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createClanDb } from "../src/service/clan/db.js";
-import { buildSnapshotRow, upsertSnapshot, runSnapshot, backfillTurf, hasSnapshotForDay, latestSnapshotDay, snapshotMissingMembers, firstSeenInClanDay } from "../src/service/clan/snapshot.js";
+import { buildSnapshotRow, upsertSnapshot, runSnapshot, backfillTurf, hasSnapshotForDay, latestSnapshotDay, snapshotMissingMembers, firstSeenInClanDay, backfillTurfHistory } from "../src/service/clan/snapshot.js";
 
 // ========================= //
 // = Copyright (c) NullDev = //
@@ -99,4 +99,35 @@ test("firstSeenInClanDay is the start of the current stay for someone who left a
     upsertSnapshot(db, buildSnapshotRow(PROFILE, { rank: 0, s7: 1 }, 205, 1));
     upsertSnapshot(db, buildSnapshotRow(PROFILE, { rank: 0, s7: 1 }, 207, 1));
     assert.equal(firstSeenInClanDay(db, PROFILE.player_id), 205);
+});
+
+test("backfillTurfHistory walks back in slices, pauses between requests and resumes after a failure", async() => {
+    const db = createClanDb(":memory:");
+    const asked = [];
+    const pauses = [];
+    let failDay = 4;
+    const api = { getTurfPlayers: async(clanId, day) => {
+        asked.push(day);
+        if (day === failDay) throw new Error("gapi down");
+        return [{ player_id: 1, player_name: "A", kills: 10, deaths: 1, games: 1 }];
+    } };
+    const opts = { startDay: 10, maxDays: 3, pauseMs: 300, sleep: async ms => { pauses.push(ms); } };
+
+    assert.deepEqual(await backfillTurfHistory(db, api, 5, opts), { days: 3, rows: 3, oldestDay: 7, done: false });
+    assert.deepEqual(asked, [9, 8, 7], "starts the day before the nightly window and respects the slice size");
+    assert.deepEqual(pauses, [300, 300, 300]);
+
+    // day 4 fails: the walk stops there and does not mark it as read
+    assert.deepEqual(await backfillTurfHistory(db, api, 5, opts), { days: 2, rows: 2, oldestDay: 5, done: false });
+    failDay = -1;
+    asked.length = 0;
+    assert.deepEqual(await backfillTurfHistory(db, api, 5, { ...opts, maxDays: 100 }), { days: 5, rows: 5, oldestDay: 0, done: true });
+    assert.deepEqual(asked, [4, 3, 2, 1, 0], "resumes at the failed day");
+    assert.equal(db.prepare("select sum(kills) as k from turf_days where player_id = 1").get().k, 100);
+
+    asked.length = 0;
+    assert.deepEqual(await backfillTurfHistory(db, api, 5, opts), { days: 0, rows: 0, oldestDay: 0, done: true });
+    assert.deepEqual(asked, [], "nothing left to read once the season start is reached");
+    // another clan has its own progress
+    assert.equal((await backfillTurfHistory(db, api, 6, { ...opts, maxDays: 1 })).oldestDay, 9);
 });
