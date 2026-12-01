@@ -12,7 +12,8 @@ import { checkPendingJoins } from "../service/clan/pendingJoins.js";
 // = Copyright (c) NullDev = //
 // ========================= //
 
-const TURF_BACKFILL_DAYS = 14;
+// the review window is the last 14 completed days, plus today
+const TURF_BACKFILL_DAYS = 15;
 
 /**
  * Run one step and log instead of throwing

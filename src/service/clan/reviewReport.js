@@ -3,10 +3,13 @@ import defaults from "../../util/defaults.js";
 import { levelFromScore } from "./krunkerApi.js";
 import { earliestSnapshotDay } from "./snapshot.js";
 import { capField } from "./sync.js";
+import { TURF_WINDOW_DAYS } from "./review.js";
 
 // ========================= //
 // = Copyright (c) NullDev = //
 // ========================= //
+
+const DELTA_SLACK_DAYS = 3;
 
 /**
  * Build the review input rows from the database
@@ -20,15 +23,17 @@ import { capField } from "./sync.js";
 export const buildReviewRows = function(db, roster, links, day){
     const linkedIds = new Set([...links.values()].map(l => l.playerId));
     const latest = db.prepare("select * from snapshots where player_id = ? and day <= ? order by day desc limit 1");
-    const old = db.prepare("select score from snapshots where player_id = ? and day = ?");
-    const turf = db.prepare("select coalesce(sum(kills), 0) as kills, coalesce(sum(games), 0) as games from turf_days where player_id = ? and day between ? and ?");
+    // the nearest snapshot from 14 to 17 days back, so a missed nightly run does not blank the score gain
+    const old = db.prepare("select score from snapshots where player_id = ? and day between ? and ? order by day desc limit 1");
+    const turf = db.prepare("select coalesce(sum(kills), 0) as kills, coalesce(sum(games), 0) as games, coalesce(sum(games > 0), 0) as days from turf_days where player_id = ? and day between ? and ?");
     const firstSeen = db.prepare("select min(day) as d from snapshots where player_id = ? and in_clan = 1");
     const historyStart = earliestSnapshotDay(db);
 
     return roster.members.map(m => {
         const s = latest.get(m.playerId, day) ?? {};
-        const before = old.get(m.playerId, day - 14);
-        const t = turf.get(m.playerId, day - 13, day);
+        const before = old.get(m.playerId, day - 14 - DELTA_SLACK_DAYS, day - 14);
+        // completed days only: today has barely started right after 00:00 UTC
+        const t = turf.get(m.playerId, day - TURF_WINDOW_DAYS, day - 1);
         // members already present on the first snapshot day have an unknown join date
         const seen = firstSeen.get(m.playerId)?.d ?? null;
         const memberDays = seen !== null && historyStart !== null && seen > historyStart ? day - seen : null;
@@ -47,8 +52,8 @@ export const buildReviewRows = function(db, roster, links, day){
             s7: m.s7,
             turf14Kills: t.kills,
             turf14Games: t.games,
+            turf14Days: t.days,
             score14Delta: before && s.score !== undefined ? s.score - before.score : null,
-            rankedRank: s.ranked_rank ?? 0,
             hasSnapshot: s.player_id !== undefined,
             memberDays,
             hours: Math.round((s.timeplayed ?? 0) / 3600000),
@@ -78,7 +83,7 @@ export const formatReviewTable = function(rows){
         ["d14", 8, r => (r.score14Delta === null ? "-" : r.score14Delta)],
         ["t14k", 6, r => r.turf14Kills],
         ["t14g", 5, r => r.turf14Games],
-        ["rr", 3, r => r.rankedRank],
+        ["t14d", 5, r => r.turf14Days ?? 0],
         ["hrs", 5, r => (r.hasSnapshot === false ? "-" : r.hours)],
         ["since", 11, r => r.since],
         ["score", 6, r => r.review.total.toFixed(2)],
@@ -110,6 +115,6 @@ export const buildReviewEmbed = function(summary, rows, targetSize){
         .setDescription(`${summary.total} members, target ${targetSize}, ${Math.max(0, summary.total - targetSize)} over.\nKick ${summary.kick} · Watch ${summary.watch} · Keep ${summary.keep}`)
         .addFields(
             { name: `Kick (${kicks.length})`, value: capField(list(kicks)) },
-            { name: `Inactive but protected (${protectedInactive.length})`, value: capField(list(protectedInactive)) },
+            { name: `No turf but protected officers (${protectedInactive.length})`, value: capField(list(protectedInactive)) },
         );
 };

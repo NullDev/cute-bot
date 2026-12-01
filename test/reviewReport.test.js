@@ -16,11 +16,16 @@ const snap = (playerId, day, score, extra = {}) => ({
 test("buildReviewRows joins snapshot, turf sum and 14 day delta", () => {
     const db = createClanDb(":memory:");
     upsertSnapshot(db, snap(1, 207, 1000000));
-    upsertSnapshot(db, snap(1, 193, 900000));
+    // no snapshot from exactly 14 days ago (193): the nearest one up to 3 days older is used
+    upsertSnapshot(db, snap(1, 191, 900000));
+    upsertSnapshot(db, snap(1, 189, 100000));
     upsertSnapshot(db, snap(2, 207, 400));
-    upsertTurfDay(db, { playerId: 1, day: 207, kills: 5, deaths: 1, games: 1 });
-    upsertTurfDay(db, { playerId: 1, day: 194, kills: 7, deaths: 1, games: 2 });
-    upsertTurfDay(db, { playerId: 1, day: 193, kills: 100, deaths: 1, games: 9 });
+    upsertSnapshot(db, snap(2, 189, 100));
+    upsertTurfDay(db, { playerId: 1, day: 207, kills: 999, deaths: 1, games: 9 }); // today is not part of the window
+    upsertTurfDay(db, { playerId: 1, day: 206, kills: 5, deaths: 1, games: 1 });
+    upsertTurfDay(db, { playerId: 1, day: 200, kills: 0, deaths: 0, games: 0 });
+    upsertTurfDay(db, { playerId: 1, day: 193, kills: 7, deaths: 1, games: 2 });
+    upsertTurfDay(db, { playerId: 1, day: 192, kills: 100, deaths: 1, games: 9 });
     const roster = { members: [
         { playerId: 1, playerName: "P1", rank: 1, s7: 50 },
         { playerId: 2, playerName: "P2", rank: 0, s7: 0 },
@@ -37,10 +42,11 @@ test("buildReviewRows joins snapshot, turf sum and 14 day delta", () => {
     assert.equal(p1.s7, 50);
     assert.equal(p1.turf14Kills, 12);
     assert.equal(p1.turf14Games, 3);
+    assert.equal(p1.turf14Days, 2, "days with games, not rows");
     assert.equal(p1.score14Delta, 100000);
     assert.equal(p1.hours, 1);
     const p2 = rows.find(r => r.playerId === 2);
-    assert.equal(p2.score14Delta, null);
+    assert.equal(p2.score14Delta, null, "a snapshot older than 17 days is not a 14 day gain");
     assert.equal(p2.linked, false);
     const p3 = rows.find(r => r.playerId === 3);
     assert.equal(p3.level, 0);
@@ -58,6 +64,7 @@ test("buildReviewRows derives days since first seen on the roster, unknown for m
     upsertSnapshot(db, snap(2, 205, 1000));
     upsertSnapshot(db, snap(2, 207, 1000));
     upsertSnapshot(db, snap(3, 207, 1000, { in_clan: 0 }));
+
     const roster = { members: [
         { playerId: 1, playerName: "P1", rank: 0, s7: 0 },
         { playerId: 2, playerName: "P2", rank: 0, s7: 0 },
@@ -71,8 +78,8 @@ test("buildReviewRows derives days since first seen on the roster, unknown for m
 
 test("formatReviewTable has a header and one line per row", () => {
     const text = formatReviewTable([{
-        playerId: 1, playerName: "P1", rank: 1, linked: true, level: 30, kdr: 2, kpg: 10, nukes: 3, s7: 50, turf14Kills: 12, turf14Games: 3,
-        score14Delta: 100000, rankedRank: 0, hours: 1, since: "2020-01-01",
+        playerId: 1, playerName: "P1", rank: 1, linked: true, level: 30, kdr: 2, kpg: 10, nukes: 3, s7: 50, turf14Kills: 12, turf14Games: 3, turf14Days: 2,
+        score14Delta: 100000, hours: 1, since: "2020-01-01",
         review: { verdict: "keep", total: 3.2, reasons: [] },
     }]);
     const lines = text.trimEnd().split("\n");

@@ -125,6 +125,19 @@ export const backfillTurf = async function(db, api, clanId, fromDay, toDay){
 };
 
 /**
+ * Re-read the two last completed turf days before a review, so it never scores a day the nightly run saw half-played
+ *
+ * @param {import("better-sqlite3").Database} db
+ * @param {import("./krunkerApi.js").KrunkerApi} api
+ * @param {number} clanId
+ * @param {number} day today's turf day
+ * @return {Promise<number>} rows written
+ */
+export const refreshRecentTurf = function(db, api, clanId, day){
+    return backfillTurf(db, api, clanId, day - 2, day - 1).catch(() => 0);
+};
+
+/**
  * @param {import("better-sqlite3").Database} db
  * @param {number} day
  * @return {boolean}
