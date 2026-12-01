@@ -24,6 +24,7 @@ const SORTS = {
     kdr: (a, b) => b.kdr - a.kdr,
     turf: (a, b) => b.turf14Kills - a.turf14Kills,
     turfdays: (a, b) => (b.turf14Days ?? 0) - (a.turf14Days ?? 0),
+    turfall: (a, b) => (b.turfClanKills ?? 0) - (a.turfClanKills ?? 0),
 };
 
 export default {

@@ -18,7 +18,7 @@ const DELTA_SLACK_DAYS = 3;
  * @param {{ members: Array<{ playerId: number, playerName: string, rank: number, s7: number }> }} roster
  * @param {Map<string, { playerId: number }>} links
  * @param {number} day
- * @return {Array<import("./review.js").ReviewRow & { hours: number, since: string }>}
+ * @return {Array<import("./review.js").ReviewRow & { hours: number, since: string, turfClanKills: number }>}
  */
 export const buildReviewRows = function(db, roster, links, day){
     const linkedIds = new Set([...links.values()].map(l => l.playerId));
@@ -26,6 +26,8 @@ export const buildReviewRows = function(db, roster, links, day){
     // the nearest snapshot from 14 to 17 days back, so a missed nightly run does not blank the score gain
     const old = db.prepare("select score from snapshots where player_id = ? and day between ? and ? order by day desc limit 1");
     const turf = db.prepare("select coalesce(sum(kills), 0) as kills, coalesce(sum(games), 0) as games, coalesce(sum(games > 0), 0) as days from turf_days where player_id = ? and day between ? and ?");
+    // turf_days only holds rows played for this clan, so the sum is the member's turf for us since the bot tracks it
+    const turfAll = db.prepare("select coalesce(sum(kills), 0) as kills from turf_days where player_id = ?");
     const historyStart = earliestSnapshotDay(db);
 
     return roster.members.map(m => {
@@ -52,6 +54,7 @@ export const buildReviewRows = function(db, roster, links, day){
             turf14Kills: t.kills,
             turf14Games: t.games,
             turf14Days: t.days,
+            turfClanKills: turfAll.get(m.playerId).kills,
             score14Delta: before && s.score !== undefined ? s.score - before.score : null,
             hasSnapshot: s.player_id !== undefined,
             memberDays,
@@ -83,6 +86,7 @@ export const formatReviewTable = function(rows){
         ["t14k", 6, r => r.turf14Kills],
         ["t14g", 5, r => r.turf14Games],
         ["t14d", 5, r => r.turf14Days ?? 0],
+        ["tall", 7, r => r.turfClanKills ?? 0],
         ["hrs", 5, r => (r.hasSnapshot === false ? "-" : r.hours)],
         ["since", 11, r => r.since],
         ["score", 6, r => r.review.total.toFixed(2)],

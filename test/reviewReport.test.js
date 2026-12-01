@@ -45,6 +45,9 @@ test("buildReviewRows joins snapshot, turf sum and 14 day delta", () => {
     assert.equal(p1.turf14Days, 2, "days with games, not rows");
     assert.equal(p1.score14Delta, 100000);
     assert.equal(p1.hours, 1);
+    assert.equal(p1.turfClanKills, 999 + 5 + 7 + 100, "every tracked turf day for the clan, also outside the 14 day window");
+    assert.equal(rows.find(r => r.playerId === 2).turfClanKills, 0);
+    assert.match(formatReviewTable([]).split("\n")[0], /t14d\s+tall\s+hrs/);
     const p2 = rows.find(r => r.playerId === 2);
     assert.equal(p2.score14Delta, null, "a snapshot older than 17 days is not a 14 day gain");
     assert.equal(p2.linked, false);
