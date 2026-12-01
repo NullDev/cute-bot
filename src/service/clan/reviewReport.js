@@ -18,7 +18,7 @@ const DELTA_SLACK_DAYS = 3;
  * @param {{ members: Array<{ playerId: number, playerName: string, rank: number, s7: number }> }} roster
  * @param {Map<string, { playerId: number }>} links
  * @param {number} day
- * @return {Array<import("./review.js").ReviewRow & { hours: number, since: string, turfAllKills: number | null }>}
+ * @return {Array<import("./review.js").ReviewRow & { hours: number, since: string }>}
  */
 export const buildReviewRows = function(db, roster, links, day){
     const linkedIds = new Set([...links.values()].map(l => l.playerId));
@@ -52,7 +52,6 @@ export const buildReviewRows = function(db, roster, links, day){
             turf14Kills: t.kills,
             turf14Games: t.games,
             turf14Days: t.days,
-            turfAllKills: s.turf_kills ?? null,
             score14Delta: before && s.score !== undefined ? s.score - before.score : null,
             hasSnapshot: s.player_id !== undefined,
             memberDays,
@@ -84,7 +83,6 @@ export const formatReviewTable = function(rows){
         ["t14k", 6, r => r.turf14Kills],
         ["t14g", 5, r => r.turf14Games],
         ["t14d", 5, r => r.turf14Days ?? 0],
-        ["tall", 7, r => r.turfAllKills ?? "-"],
         ["hrs", 5, r => (r.hasSnapshot === false ? "-" : r.hours)],
         ["since", 11, r => r.since],
         ["score", 6, r => r.review.total.toFixed(2)],
