@@ -1,7 +1,7 @@
 import { EmbedBuilder } from "discord.js";
 import defaults from "../../util/defaults.js";
 import { levelFromScore } from "./krunkerApi.js";
-import { earliestSnapshotDay } from "./snapshot.js";
+import { earliestSnapshotDay, firstSeenInClanDay } from "./snapshot.js";
 import { capField } from "./sync.js";
 import { TURF_WINDOW_DAYS } from "./review.js";
 
@@ -26,7 +26,6 @@ export const buildReviewRows = function(db, roster, links, day){
     // the nearest snapshot from 14 to 17 days back, so a missed nightly run does not blank the score gain
     const old = db.prepare("select score from snapshots where player_id = ? and day between ? and ? order by day desc limit 1");
     const turf = db.prepare("select coalesce(sum(kills), 0) as kills, coalesce(sum(games), 0) as games, coalesce(sum(games > 0), 0) as days from turf_days where player_id = ? and day between ? and ?");
-    const firstSeen = db.prepare("select min(day) as d from snapshots where player_id = ? and in_clan = 1");
     const historyStart = earliestSnapshotDay(db);
 
     return roster.members.map(m => {
@@ -35,7 +34,7 @@ export const buildReviewRows = function(db, roster, links, day){
         // completed days only: today has barely started right after 00:00 UTC
         const t = turf.get(m.playerId, day - TURF_WINDOW_DAYS, day - 1);
         // members already present on the first snapshot day have an unknown join date
-        const seen = firstSeen.get(m.playerId)?.d ?? null;
+        const seen = firstSeenInClanDay(db, m.playerId);
         const memberDays = seen !== null && historyStart !== null && seen > historyStart ? day - seen : null;
         const kills = s.kills ?? 0;
         const deaths = s.deaths ?? 0;

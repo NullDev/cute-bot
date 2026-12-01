@@ -64,13 +64,18 @@ test("buildReviewRows derives days since first seen on the roster, unknown for m
     upsertSnapshot(db, snap(2, 205, 1000));
     upsertSnapshot(db, snap(2, 207, 1000));
     upsertSnapshot(db, snap(3, 207, 1000, { in_clan: 0 }));
-
+    // linked for a while as a non-member, then joined on day 206
+    upsertSnapshot(db, snap(4, 200, 1000, { in_clan: 0 }));
+    upsertSnapshot(db, snap(4, 205, 1000, { in_clan: 0 }));
+    upsertSnapshot(db, snap(4, 206, 1000));
     const roster = { members: [
         { playerId: 1, playerName: "P1", rank: 0, s7: 0 },
         { playerId: 2, playerName: "P2", rank: 0, s7: 0 },
         { playerId: 3, playerName: "P3", rank: 0, s7: 0 },
+        { playerId: 4, playerName: "P4", rank: 0, s7: 0 },
     ] };
     const rows = buildReviewRows(db, roster, new Map(), 207);
+    assert.equal(rows.find(r => r.playerId === 4).memberDays, 1, "joined after being linked as a non-member");
     assert.equal(rows.find(r => r.playerId === 1).memberDays, null, "present on the first snapshot day");
     assert.equal(rows.find(r => r.playerId === 2).memberDays, 2);
     assert.equal(rows.find(r => r.playerId === 3).memberDays, null, "never snapshotted as a member");

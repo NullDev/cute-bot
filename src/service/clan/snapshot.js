@@ -36,6 +36,9 @@ export const buildSnapshotRow = function(profile, rosterMember, day, now){
     };
 };
 
+/** Last day a player was snapshotted outside the clan, -1 when never: their current stay started after it */
+export const LAST_NON_MEMBER_DAY = "coalesce((select max(day) from snapshots where player_id = @id and in_clan = 0), -1)";
+
 const SNAPSHOT_COLUMNS = ["player_id", "day", "taken_at", "player_name", "in_clan", "clan_role", "s7", "score", "kills", "deaths", "wins", "games", "timeplayed", "nukes", "ranked_rank", "online", "created_at_game"];
 
 /**
@@ -155,14 +158,14 @@ export const latestSnapshotDay = function(db){
 };
 
 /**
- * First turf day a player was snapshotted as a clan member, or null
+ * First turf day of a player's current stay in the clan (snapshotted as a member, after the last non-member snapshot), or null
  *
  * @param {import("better-sqlite3").Database} db
  * @param {number} playerId
  * @return {number | null}
  */
 export const firstSeenInClanDay = function(db, playerId){
-    return db.prepare("select min(day) as d from snapshots where player_id = ? and in_clan = 1").get(playerId)?.d ?? null;
+    return db.prepare(`select min(day) as d from snapshots where player_id = @id and in_clan = 1 and day > ${LAST_NON_MEMBER_DAY}`).get({ id: playerId })?.d ?? null;
 };
 
 /**
@@ -176,7 +179,8 @@ export const earliestSnapshotDay = function(db){
 };
 
 /**
- * Snapshot roster members that have no snapshot row at all (joined after the last nightly run), so reviews never score fake zeros
+ * Snapshot roster members that have no snapshot as a member of their current stay (joined after the last nightly run),
+ * so reviews never score fake zeros and know the join day
  *
  * @param {import("better-sqlite3").Database} db
  * @param {import("./krunkerApi.js").KrunkerApi} api
@@ -185,11 +189,13 @@ export const earliestSnapshotDay = function(db){
  * @return {Promise<{ added: number, failed: string[] }>}
  */
 export const snapshotMissingMembers = async function(db, api, roster, { day, now = Date.now() }){
-    const exists = db.prepare("select 1 from snapshots where player_id = ? limit 1");
+    // "as a member since they last were not one": a linked applicant already has non-member snapshots, and without a member
+    // snapshot from today the review would not know they just joined and would deny them the grace period
+    const exists = db.prepare(`select 1 from snapshots where player_id = @id and in_clan = 1 and day > ${LAST_NON_MEMBER_DAY} limit 1`);
     let added = 0;
     const failed = [];
     for (const m of roster.members){
-        if (exists.get(m.playerId)) continue;
+        if (exists.get({ id: m.playerId })) continue;
         try {
             const profile = await api.getPlayer(m.playerName);
             if (!profile?.player_id) throw new Error("not found");
