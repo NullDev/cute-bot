@@ -15,7 +15,7 @@ const snap = (playerId, day, score, extra = {}) => ({
 
 test("buildReviewRows joins snapshot, turf sum and 14 day delta", () => {
     const db = createClanDb(":memory:");
-    upsertSnapshot(db, snap(1, 207, 1000000));
+    upsertSnapshot(db, snap(1, 207, 1000000, { turf_kills: 19580 }));
     // no snapshot from exactly 14 days ago (193): the nearest one up to 3 days older is used
     upsertSnapshot(db, snap(1, 191, 900000));
     upsertSnapshot(db, snap(1, 189, 100000));
@@ -45,6 +45,10 @@ test("buildReviewRows joins snapshot, turf sum and 14 day delta", () => {
     assert.equal(p1.turf14Days, 2, "days with games, not rows");
     assert.equal(p1.score14Delta, 100000);
     assert.equal(p1.hours, 1);
+    assert.equal(p1.turfAllKills, 19580);
+    assert.equal(rows.find(r => r.playerId === 2).turfAllKills, null, "unknown until the turf total is stored");
+    const header = formatReviewTable([]).split("\n")[0];
+    assert.match(header, /t14d\s+tall\s+hrs/);
     const p2 = rows.find(r => r.playerId === 2);
     assert.equal(p2.score14Delta, null, "a snapshot older than 17 days is not a 14 day gain");
     assert.equal(p2.linked, false);

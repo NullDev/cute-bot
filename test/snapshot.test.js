@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createClanDb } from "../src/service/clan/db.js";
-import { buildSnapshotRow, upsertSnapshot, runSnapshot, backfillTurf, hasSnapshotForDay, latestSnapshotDay, snapshotMissingMembers, firstSeenInClanDay } from "../src/service/clan/snapshot.js";
+import { buildSnapshotRow, upsertSnapshot, runSnapshot, backfillTurf, hasSnapshotForDay, latestSnapshotDay, snapshotMissingMembers, firstSeenInClanDay, fillMissingTurfTotals } from "../src/service/clan/snapshot.js";
 
 // ========================= //
 // = Copyright (c) NullDev = //
@@ -18,7 +18,7 @@ test("buildSnapshotRow maps a profile and roster entry", () => {
     assert.deepEqual(row, {
         player_id: 7610743, day: 207, taken_at: 5, player_name: "NulPing", in_clan: 1, clan_role: 3, s7: 306910,
         score: 19450609, kills: 159522, deaths: 117807, wins: 4835, games: 15613, timeplayed: 2164119300, nukes: 16,
-        ranked_rank: 0, online: 1, created_at_game: "2019-11-14 09:07:10",
+        ranked_rank: 0, online: 1, created_at_game: "2019-11-14 09:07:10", turf_kills: null,
     });
     const off = buildSnapshotRow({ ...PROFILE, player_stats: {} }, null, 207, 5);
     assert.equal(off.in_clan, 0);
@@ -99,4 +99,32 @@ test("firstSeenInClanDay is the start of the current stay for someone who left a
     upsertSnapshot(db, buildSnapshotRow(PROFILE, { rank: 0, s7: 1 }, 205, 1));
     upsertSnapshot(db, buildSnapshotRow(PROFILE, { rank: 0, s7: 1 }, 207, 1));
     assert.equal(firstSeenInClanDay(db, PROFILE.player_id), 205);
+});
+
+test("all-time turf kills are stored for members and filled in once where missing", async() => {
+    const db = createClanDb(":memory:");
+    const turfCalls = [];
+    const api = {
+        getPlayer: async name => ({ ...PROFILE, player_id: name === "A" ? 1 : 2, player_name: name }),
+        getTurfPlayer: async id => {
+            turfCalls.push(id);
+            if (id === 2) throw new Error("gapi down");
+            return { total_kills: 19580 };
+        },
+    };
+    const roster = { members: [{ playerId: 1, playerName: "A", rank: 0, s7: 1 }, { playerId: 2, playerName: "B", rank: 0, s7: 1 }] };
+    await runSnapshot(db, api, roster, { guildId: "g", day: 207, now: 1 });
+    const kills = id => db.prepare("select turf_kills from snapshots where player_id = ? and day = 207").get(id).turf_kills;
+    assert.equal(kills(1), 19580);
+    assert.equal(kills(2), null, "a failed lookup stays unknown, not 0");
+
+    api.getTurfPlayer = async id => { turfCalls.push(id); return { total_kills: 42 }; };
+    turfCalls.length = 0;
+    assert.equal(await fillMissingTurfTotals(db, api, roster), 1);
+    assert.deepEqual(turfCalls, [2], "only the member without a total is looked up");
+    assert.equal(kills(2), 42);
+
+    // a later re-snapshot whose turf lookup fails keeps the stored total
+    upsertSnapshot(db, buildSnapshotRow({ ...PROFILE, player_id: 1 }, { rank: 0, s7: 1 }, 207, 2, null));
+    assert.equal(kills(1), 19580);
 });

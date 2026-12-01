@@ -12,9 +12,10 @@ import { listLinks, rememberName } from "./identity.js";
  * @param {{ rank: number, s7: number } | null} rosterMember
  * @param {number} day
  * @param {number} now
+ * @param {number | null} [turfKills=null] all-time turf kills, null when unknown
  * @return {Record<string, any>}
  */
-export const buildSnapshotRow = function(profile, rosterMember, day, now){
+export const buildSnapshotRow = function(profile, rosterMember, day, now, turfKills = null){
     return {
         player_id: profile.player_id,
         day,
@@ -33,13 +34,14 @@ export const buildSnapshotRow = function(profile, rosterMember, day, now){
         ranked_rank: Number(profile.ranked_rank) || 0,
         online: profile.online ? 1 : 0,
         created_at_game: profile.player_datenew ?? null,
+        turf_kills: turfKills,
     };
 };
 
 /** Last day a player was snapshotted outside the clan, -1 when never: their current stay started after it */
 export const LAST_NON_MEMBER_DAY = "coalesce((select max(day) from snapshots where player_id = @id and in_clan = 0), -1)";
 
-const SNAPSHOT_COLUMNS = ["player_id", "day", "taken_at", "player_name", "in_clan", "clan_role", "s7", "score", "kills", "deaths", "wins", "games", "timeplayed", "nukes", "ranked_rank", "online", "created_at_game"];
+const SNAPSHOT_COLUMNS = ["player_id", "day", "taken_at", "player_name", "in_clan", "clan_role", "s7", "score", "kills", "deaths", "wins", "games", "timeplayed", "nukes", "ranked_rank", "online", "created_at_game", "turf_kills"];
 
 /**
  * Insert or replace a snapshot row
@@ -50,7 +52,9 @@ const SNAPSHOT_COLUMNS = ["player_id", "day", "taken_at", "player_name", "in_cla
 export const upsertSnapshot = function(db, row){
     const cols = SNAPSHOT_COLUMNS.join(", ");
     const marks = SNAPSHOT_COLUMNS.map(() => "?").join(", ");
-    const updates = SNAPSHOT_COLUMNS.filter(c => c !== "player_id" && c !== "day").map(c => `${c} = excluded.${c}`).join(", ");
+    // a re-snapshot whose turf lookup failed keeps the turf total it already had
+    const updates = SNAPSHOT_COLUMNS.filter(c => c !== "player_id" && c !== "day")
+        .map(c => (c === "turf_kills" ? "turf_kills = coalesce(excluded.turf_kills, turf_kills)" : `${c} = excluded.${c}`)).join(", ");
     db.prepare(`insert into snapshots (${cols}) values (${marks}) on conflict (player_id, day) do update set ${updates}`)
         .run(...SNAPSHOT_COLUMNS.map(c => row[c] ?? null));
 };
@@ -64,6 +68,47 @@ export const upsertSnapshot = function(db, row){
 export const upsertTurfDay = function(db, { playerId, day, kills, deaths, games }){
     db.prepare("insert into turf_days (player_id, day, kills, deaths, games) values (?, ?, ?, ?, ?) on conflict (player_id, day) do update set kills = excluded.kills, deaths = excluded.deaths, games = excluded.games")
         .run(playerId, day, kills, deaths, games);
+};
+
+/**
+ * All-time turf kills of a player (every clan they played for), null when the lookup fails
+ *
+ * @param {import("./krunkerApi.js").KrunkerApi} api
+ * @param {number} playerId
+ * @return {Promise<number | null>}
+ */
+export const fetchTurfKills = async function(api, playerId){
+    try {
+        const turf = await api.getTurfPlayer(playerId);
+        return turf ? Number(turf.total_kills) || 0 : null;
+    }
+    catch {
+        return null;
+    }
+};
+
+/**
+ * Fill the all-time turf kills of roster members whose latest snapshot does not have them yet.
+ * Only slow the first time: the nightly snapshot keeps them current afterwards.
+ *
+ * @param {import("better-sqlite3").Database} db
+ * @param {import("./krunkerApi.js").KrunkerApi} api
+ * @param {{ members: Array<{ playerId: number }> }} roster
+ * @return {Promise<number>} members filled
+ */
+export const fillMissingTurfTotals = async function(db, api, roster){
+    const latest = db.prepare("select day, turf_kills from snapshots where player_id = ? order by day desc limit 1");
+    const set = db.prepare("update snapshots set turf_kills = ? where player_id = ? and day = ?");
+    let filled = 0;
+    for (const m of roster.members){
+        const row = latest.get(m.playerId);
+        if (!row || row.turf_kills !== null) continue;
+        const kills = await fetchTurfKills(api, m.playerId);
+        if (kills === null) continue;
+        set.run(kills, m.playerId, row.day);
+        filled++;
+    }
+    return filled;
 };
 
 /**
@@ -89,7 +134,9 @@ export const runSnapshot = async function(db, api, roster, { guildId, day, now =
         try {
             const profile = await api.getPlayer(playerName);
             if (!profile?.player_id) throw new Error("not found");
-            upsertSnapshot(db, buildSnapshotRow(profile, member, day, now));
+            // only members: the turf total is a review column, and linked non-members are not reviewed
+            const turfKills = member ? await fetchTurfKills(api, profile.player_id) : null;
+            upsertSnapshot(db, buildSnapshotRow(profile, member, day, now, turfKills));
             rememberName(db, profile.player_id, profile.player_name, now);
             ok++;
         }

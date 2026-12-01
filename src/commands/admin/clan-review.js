@@ -7,7 +7,7 @@ import { reviewClan } from "../../service/clan/review.js";
 import { reviewConfig } from "../../service/clan/evaluatePlayer.js";
 import { clanForGuild, clanTargetSize } from "../../service/clan/clans.js";
 import { buildReviewRows, formatReviewTable, buildReviewEmbed } from "../../service/clan/reviewReport.js";
-import { snapshotMissingMembers, refreshRecentTurf } from "../../service/clan/snapshot.js";
+import { snapshotMissingMembers, refreshRecentTurf, fillMissingTurfTotals } from "../../service/clan/snapshot.js";
 
 // ========================= //
 // = Copyright (c) NullDev = //
@@ -24,6 +24,7 @@ const SORTS = {
     kdr: (a, b) => b.kdr - a.kdr,
     turf: (a, b) => b.turf14Kills - a.turf14Kills,
     turfdays: (a, b) => (b.turf14Days ?? 0) - (a.turf14Days ?? 0),
+    turfall: (a, b) => (b.turfAllKills ?? -1) - (a.turfAllKills ?? -1),
 };
 
 export default {
@@ -59,6 +60,7 @@ export default {
 
         await snapshotMissingMembers(db, api, roster, { day: turfDay() }).catch(() => null);
         await refreshRecentTurf(db, api, clan.id, turfDay());
+        await fillMissingTurfTotals(db, api, roster).catch(() => 0);
         const rows = buildReviewRows(db, roster, listLinks(db, guildId), turfDay());
         const cfg = reviewConfig(guildId);
         const result = reviewClan(rows, cfg);

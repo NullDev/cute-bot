@@ -40,6 +40,7 @@ create table if not exists snapshots (
     ranked_rank integer,
     online      integer,
     created_at_game text,
+    turf_kills  integer,
     primary key (player_id, day)
 );
 create table if not exists turf_days (
@@ -100,6 +101,8 @@ export const createClanDb = function(filePath){
     // columns added after the first release, for databases created before them
     const applicationColumns = db.pragma("table_info(applications)").map((/** @type {{ name: string }} */ c) => c.name);
     if (!applicationColumns.includes("interview_channel_id")) db.exec("alter table applications add column interview_channel_id text");
+    const snapshotColumns = db.pragma("table_info(snapshots)").map((/** @type {{ name: string }} */ c) => c.name);
+    if (!snapshotColumns.includes("turf_kills")) db.exec("alter table snapshots add column turf_kills integer");
     return db;
 };
 
