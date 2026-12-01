@@ -64,6 +64,7 @@ Once the config has been copied like described in [Step 4](#wrench-setup), it ca
 | discord: <br> `bot_token` | Auth Token of the Discord bot. Can be created [here](https://discordapp.com/developers/). | String | N/A |
 | discord: <br> `bot_owner_ids` | OPTIONAL: Discord IDs of Bot owners | String-Array | [] |
 | discord: <br> `total_shards` | Number of shards to use or "auto" for automatic sharding | number \| "auto" | 1 |
+| discord: <br> `frvr_token` | Krunker developer API key. Optional: adds the hacker flag and the last ranked match to `/clan-evaluate` | string | N/A |
 | ids: <br> `verified_role` | ID of the verified role | string | N/A |
 | ids: <br> `bot_channel` | ID of the bot channel | string | N/A |
 | ids: <br> `general_channel` | ID of the general channel | string | N/A |
@@ -85,6 +86,6 @@ Once the config has been copied like described in [Step 4](#wrench-setup), it ca
 | clan: <br> `target_size` | Member count the review aims for | number | 100 |
 | clan: <br> `cooldown_days` | Days before a rejected applicant may apply again | number | 7 |
 | clan: <br> `join_reminder_days`, `join_expire_days` | Days until an accepted applicant is reminded / expired for not joining in game | number | 3, 14 |
-| clan: <br> `review` | Weights, protection rules and thresholds of `/clan-review` | object | see template |
+| clan: <br> `review` | Weights, protection rules and thresholds of `/clan-review`. Turf decides: no turf games in the last 14 completed days is a kick, officers (`protect.rank`) are held at watch | object | see template |
 
 <hr>
