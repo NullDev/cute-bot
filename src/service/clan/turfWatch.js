@@ -293,8 +293,8 @@ export const decideTurfPosts = function({ maps, previous, posted, now, cfg }){
  * @return {Promise<MapAssessment[]>}
  */
 export const fetchTurfAssessment = async function(krunker, clan, cfg){
-    const status = (await krunker.get("/territorial-wars/status")).data ?? [];
-    const ours = (await krunker.get(`/territorial-wars/clan/${clan.id}`)).data?.maps ?? [];
+    const status = await krunker.getTurfStatus();
+    const ours = (await krunker.getTurfClan(clan.id))?.maps ?? [];
     return assessTurf(mergeStandings(status, ours, clan.name, cfg.hold_position), cfg);
 };
 

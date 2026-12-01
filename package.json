@@ -42,6 +42,7 @@
     "check-dependencies": "^2.0.0",
     "discord-hybrid-sharding": "^3.0.1",
     "discord.js": "^14.27.0",
+    "krapio": "^0.1.6",
     "node-cron": "^4.6.0",
     "quick.db": "^9.1.7",
     "socks": "^2.8.10",
