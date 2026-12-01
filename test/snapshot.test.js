@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createClanDb } from "../src/service/clan/db.js";
-import { buildSnapshotRow, upsertSnapshot, runSnapshot, backfillTurf, hasSnapshotForDay, latestSnapshotDay, snapshotMissingMembers } from "../src/service/clan/snapshot.js";
+import { buildSnapshotRow, upsertSnapshot, runSnapshot, backfillTurf, hasSnapshotForDay, latestSnapshotDay, snapshotMissingMembers, firstSeenInClanDay } from "../src/service/clan/snapshot.js";
 
 // ========================= //
 // = Copyright (c) NullDev = //
@@ -78,3 +78,25 @@ test("snapshotMissingMembers only fetches members without any snapshot", async()
     assert.equal(db.prepare("select in_clan from snapshots where player_id = 555 and day = 207").get().in_clan, 1);
 });
 
+
+test("snapshotMissingMembers snapshots a linked applicant who joined today, so the grace period can see the join day", async() => {
+    const db = createClanDb(":memory:");
+    // linked while not in the clan: nightly non-member snapshots, the last one from this morning
+    upsertSnapshot(db, buildSnapshotRow({ ...PROFILE, player_id: 555 }, null, 206, 1));
+    upsertSnapshot(db, buildSnapshotRow({ ...PROFILE, player_id: 555 }, null, 207, 1));
+    const calls = [];
+    const api = { getPlayer: async name => { calls.push(name); return { ...PROFILE, player_id: 555, player_name: name }; } };
+    const roster = { members: [{ playerId: 555, playerName: "Newbie", rank: 0, s7: 5 }] };
+    assert.deepEqual(await snapshotMissingMembers(db, api, roster, { day: 207, now: 9 }), { added: 1, failed: [] });
+    assert.equal(firstSeenInClanDay(db, 555), 207);
+    assert.deepEqual(await snapshotMissingMembers(db, api, roster, { day: 207, now: 9 }), { added: 0, failed: [] }, "only once");
+});
+
+test("firstSeenInClanDay is the start of the current stay for someone who left and came back", () => {
+    const db = createClanDb(":memory:");
+    upsertSnapshot(db, buildSnapshotRow(PROFILE, { rank: 0, s7: 1 }, 150, 1));
+    upsertSnapshot(db, buildSnapshotRow(PROFILE, null, 180, 1));
+    upsertSnapshot(db, buildSnapshotRow(PROFILE, { rank: 0, s7: 1 }, 205, 1));
+    upsertSnapshot(db, buildSnapshotRow(PROFILE, { rank: 0, s7: 1 }, 207, 1));
+    assert.equal(firstSeenInClanDay(db, PROFILE.player_id), 205);
+});

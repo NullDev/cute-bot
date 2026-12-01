@@ -3,6 +3,8 @@ export default {
         bot_token: "",
         bot_owner_ids: [],
         total_shards: /** @type {number | "auto" | undefined} */ (1),
+        // Krunker developer API key, optional: adds the hacker flag and the last ranked match to evaluations
+        frvr_token: "",
     },
     ids: {
         general_channel: "",
@@ -42,12 +44,14 @@ export default {
             give_up_deficit: 1000,
             max_pings_per_day: 3,
         },
+        // turf decides: no turf games in 14 days is a kick (officers from protect.rank are held at watch)
         review: {
-            weights: { level: 1.0, nukes: 1.5, kdr: 1.0, kpg: 0.5, rank: 0.5, s7: 1.5, turf: 1.0, delta: 1.0 },
+            weights: { level: 0.5, nukes: 0.75, kdr: 0.5, kpg: 0.25, turf: 3.0, turfDays: 1.5, s7: 0.5, delta: 0.5 },
             penalties: { unlinked: 0.3 },
             roleBonus: { 0: 0, 1: 0.3, 2: 0.6, 3: 0.6 },
-            protect: { nukes: 50, level: 100, rank: 2 },
-            thresholds: { kick: 1.0, watch: 2.0 },
+            protect: { rank: 2 },
+            thresholds: { kick: 2.0, watch: 3.5 },
+            applicant: { paper_accept: 1.0, paper_borderline: 0.75 },
             grace_days: 7,
         },
     },

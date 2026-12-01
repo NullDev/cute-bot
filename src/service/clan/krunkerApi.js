@@ -1,14 +1,15 @@
 import tls from "node:tls";
 import { Agent, ProxyAgent } from "undici";
 import { SocksClient } from "socks";
+import { Krunker, isNotFound, turfDay as krapioTurfDay, TURF_EPOCH_UTC as KRAPIO_TURF_EPOCH_UTC } from "krapio";
 import { config } from "../../../config/config.js";
 
 // ========================= //
 // = Copyright (c) NullDev = //
 // ========================= //
 
-export const BASE_URL = "https://gapi.svc.krunker.io";
-export const TURF_EPOCH_UTC = Date.UTC(2026, 2, 17);
+export const TURF_EPOCH_UTC = KRAPIO_TURF_EPOCH_UTC;
+const USER_AGENT = "cute-bot";
 
 const RETRY_STATUSES = new Set([408, 500, 502, 503, 504, 522, 524]);
 
@@ -63,6 +64,7 @@ const RATE_LIMIT_PAUSE_MS = 5000;
 const RATE_LIMIT_MAX_WAIT_MS = 60000;
 const RATE_LIMIT_MAX_WAITS = 5;
 const MAX_SPACING_MS = 2000;
+const ATTEMPT_TIMEOUT_MS = 20000;
 
 /**
  * Whole UTC days since the turf season epoch
@@ -71,7 +73,7 @@ const MAX_SPACING_MS = 2000;
  * @return {number}
  */
 export const turfDay = function(date = new Date()){
-    return Math.floor((date.getTime() - TURF_EPOCH_UTC) / 86400000);
+    return krapioTurfDay(date);
 };
 
 /**
@@ -85,7 +87,7 @@ export const levelFromScore = function(score){
 };
 
 /**
- * Error thrown when gapi does not answer with a usable status
+ * Error thrown when the Krunker API does not answer with a usable status after every retry
  *
  * @class KrunkerApiError
  * @extends {Error}
@@ -103,21 +105,32 @@ export class KrunkerApiError extends Error {
 }
 
 /**
- * Minimal client for the public Krunker gapi
+ * The Krunker reads the bot needs, on top of krapio.
+ * krapio builds the requests and types the replies; this class adds what a nightly run of a few hundred calls needs:
+ * spacing between calls, patient retries, waiting out rate limits and the optional proxy.
  *
  * @class KrunkerApi
  */
 export class KrunkerApi {
     /**
-     * @param {{ fetchFn?: typeof fetch, sleep?: (ms: number) => Promise<void>, spacingMs?: number, proxyUrl?: string }} [options]
+     * @param {{ fetchFn?: typeof fetch, sleep?: (ms: number) => Promise<void>, spacingMs?: number, proxyUrl?: string, apiKey?: string }} [options]
      *   proxyUrl: optional http(s) or socks proxy for every request, for hosts whose own IP is blocked by Krunker's edge
+     *   apiKey: Krunker developer API key, only needed for the developer endpoints (getDevProfile, getRankedMatches)
      */
-    constructor({ fetchFn = globalThis.fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), spacingMs = 200, proxyUrl = "" } = {}){
+    constructor({ fetchFn = globalThis.fetch, sleep = ms => new Promise(r => setTimeout(r, ms)), spacingMs = 200, proxyUrl = "", apiKey = "" } = {}){
         this.fetchFn = fetchFn;
         this.sleep = sleep;
         this.spacingMs = spacingMs;
         this.lastCall = 0;
         this.dispatcher = createDispatcher(proxyUrl);
+        this.hasDevKey = !!apiKey;
+        // retries live in #fetch below, so krapio sends every request exactly once
+        this.krunker = new Krunker({
+            apiKey: apiKey || undefined,
+            userAgent: USER_AGENT,
+            retries: 0,
+            fetch: (input, init) => this.#fetch(input, init),
+        });
     }
 
     #queue = Promise.resolve();
@@ -138,19 +151,21 @@ export class KrunkerApi {
     }
 
     /**
-     * GET a gapi path
+     * The fetch krapio sends through: spaced, retried on network errors and 5xx, patient with 429
      *
-     * @param {string} path
-     * @return {Promise<{ status: number, data: any, error: any }>}
+     * @param {string} url
+     * @param {RequestInit} [init]
+     * @return {Promise<Response>}
      */
-    async get(path){
+    async #fetch(url, init = {}){
         let lastStatus = 0;
         let rateLimitWaits = 0;
         for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++){
             await this.#space();
             let res;
             try {
-                res = await this.fetchFn(BASE_URL + path, { headers: { Accept: "application/json" }, dispatcher: this.dispatcher });
+                // krapio's own timeout signal would span every retry and rate-limit wait, so each attempt gets a fresh one
+                res = await this.fetchFn(url, /** @type {any} */ ({ ...init, signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS), dispatcher: this.dispatcher }));
             }
             catch {
                 lastStatus = 0;
@@ -172,32 +187,48 @@ export class KrunkerApi {
                 await this.sleep(BACKOFF_MS * (2 ** attempt));
                 continue;
             }
-            const body = await res.json().catch(() => ({}));
-            if (res.status === 404) return { status: 404, data: null, error: body?.error ?? null };
-            if (res.status < 200 || res.status >= 300) throw new KrunkerApiError(`gapi ${path} answered ${res.status}`, res.status);
-            return { status: res.status, data: body?.data ?? null, error: body?.error ?? null };
+            return res;
         }
-        throw new KrunkerApiError(`gapi ${path} failed after ${MAX_ATTEMPTS} attempts and ${rateLimitWaits} rate-limit waits (last status ${lastStatus})`, lastStatus);
+        throw new KrunkerApiError(`Krunker API ${url} failed after ${MAX_ATTEMPTS} attempts and ${rateLimitWaits} rate-limit waits (last status ${lastStatus})`, lastStatus);
     }
 
     /**
-     * Public clan profile
+     * Run a krapio call; a 404 becomes null, and the retry error of #fetch surfaces as itself instead of krapio's network error
+     *
+     * @template T
+     * @param {() => Promise<T>} call
+     * @return {Promise<T | null>}
+     */
+    async #read(call){
+        try {
+            return (await call()) ?? null;
+        }
+        catch (e){
+            if (isNotFound(e)) return null;
+            const cause = /** @type {any} */ (e)?.cause;
+            if (cause instanceof KrunkerApiError) throw cause;
+            throw e;
+        }
+    }
+
+    /**
+     * Public clan profile with its roster
      *
      * @param {string} name
-     * @return {Promise<any | null>}
+     * @return {Promise<import("krapio").ClanPublicProfile | null>}
      */
-    async getClan(name){
-        return (await this.get(`/clans/by-name/${encodeURIComponent(name)}`)).data;
+    getClan(name){
+        return this.#read(() => this.krunker.game.clans.byName(name));
     }
 
     /**
      * Player profile, case-insensitive name
      *
      * @param {string} name
-     * @return {Promise<any | null>}
+     * @return {Promise<import("krapio").PlayerSocialProfile | null>}
      */
-    async getPlayer(name){
-        return (await this.get(`/players/${encodeURIComponent(name)}`)).data;
+    getPlayer(name){
+        return this.#read(() => this.krunker.game.players.get(name));
     }
 
     /**
@@ -205,53 +236,93 @@ export class KrunkerApi {
      *
      * @param {string} query
      * @param {number} [limit=5]
-     * @return {Promise<Array<{ player_id: number, player_name: string, player_clan?: string }>>}
+     * @return {Promise<import("krapio").PlayerSearchResult[]>}
      */
     async searchPlayers(query, limit = 5){
-        const res = await this.get(`/players/search?q=${encodeURIComponent(query)}&limit=${limit}`);
-        return res.data?.results ?? [];
+        return (await this.#read(() => this.krunker.game.players.search(query, limit))) ?? [];
     }
 
     /**
-     * Turf rows of a clan for one day
+     * Turf rows of a clan for one day, all maps summed
      *
      * @param {number} clanId
      * @param {number} day
-     * @return {Promise<Array<{ player_id: number, player_name: string, kills: number, deaths: number, games: number, kd: number }>>}
+     * @return {Promise<import("krapio").TurfPlayerRow[]>}
      */
     async getTurfPlayers(clanId, day){
-        return (await this.get(`/territorial-wars/clan/${clanId}/players?day=${day}`)).data ?? [];
+        return (await this.#read(() => this.krunker.game.turf.clanPlayers(clanId, { day }))) ?? [];
     }
 
     /**
      * Season turf payouts of a clan
      *
      * @param {number} clanId
-     * @return {Promise<{ payouts: Array<{ player_id: number, player_name: string, total_kr: number }>, total: number }>}
+     * @return {Promise<import("krapio").TurfPayouts>}
      */
     async getTurfPayouts(clanId){
-        return (await this.get(`/territorial-wars/clan/${clanId}/payouts`)).data ?? { payouts: [], total: 0 };
+        return (await this.#read(() => this.krunker.game.turf.clanPayouts(clanId))) ?? { payouts: [], total: 0 };
     }
 
     /**
      * Turf profile of a player, resolves an id to the current name
      *
      * @param {number} playerId
-     * @return {Promise<any | null>}
+     * @return {Promise<import("krapio").TurfPlayer | null>}
      */
-    async getTurfPlayer(playerId){
-        return (await this.get(`/territorial-wars/player/${playerId}`)).data;
+    getTurfPlayer(playerId){
+        return this.#read(() => this.krunker.game.turf.player(playerId));
     }
 
     /**
      * Turf rows of a player for every day and map of the season, whichever clan they played for
      *
      * @param {number} playerId
-     * @return {Promise<Array<{ day: number, clan_id: number, clan_name: string, map_id: number, map_name: string, kills: number, deaths: number, games: number, kd: number }>>}
+     * @return {Promise<import("krapio").TurfContribution[]>}
      */
     async getTurfContributions(playerId){
-        return (await this.get(`/territorial-wars/player/${playerId}/contributions`)).data ?? [];
+        return (await this.#read(() => this.krunker.game.turf.playerContributions(playerId))) ?? [];
+    }
+
+    /**
+     * Every turf map with its owner and top 5 clans
+     *
+     * @return {Promise<import("krapio").TurfStatus[]>}
+     */
+    async getTurfStatus(){
+        return (await this.#read(() => this.krunker.game.turf.status())) ?? [];
+    }
+
+    /**
+     * Today's turf standing of one clan per map
+     *
+     * @param {number} clanId
+     * @return {Promise<import("krapio").TurfClan | null>}
+     */
+    getTurfClan(clanId){
+        return this.#read(() => this.krunker.game.turf.clan(clanId));
+    }
+
+    /**
+     * Developer API profile (hacker flag, ranked per region). Null without a developer key or for an unknown player.
+     *
+     * @param {string} name
+     * @return {Promise<import("krapio").PlayerProfile | null>}
+     */
+    async getDevProfile(name){
+        if (!this.hasDevKey) return null;
+        return await this.#read(() => this.krunker.player.profile(name));
+    }
+
+    /**
+     * Latest ranked matches of a player, newest first (10 per page). Empty without a developer key.
+     *
+     * @param {string} name
+     * @return {Promise<import("krapio").PlayerMatches["matches"]>}
+     */
+    async getRankedMatches(name){
+        if (!this.hasDevKey) return [];
+        return (await this.#read(() => this.krunker.player.matches(name)))?.matches ?? [];
     }
 }
 
-export const api = new KrunkerApi({ proxyUrl: config.clan?.api_proxy || "" });
+export const api = new KrunkerApi({ proxyUrl: config.clan?.api_proxy || "", apiKey: config.discord?.frvr_token || "" });
