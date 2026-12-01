@@ -1,7 +1,7 @@
 import { EmbedBuilder } from "discord.js";
 import defaults from "../../util/defaults.js";
 import { profileUrl, statsText, turfText, num } from "./statsCard.js";
-import { explainMember } from "./review.js";
+import { explainMember, TURF_WINDOW_DAYS } from "./review.js";
 import { applicantVerdict } from "./evaluatePlayer.js";
 
 // ========================= //
@@ -25,39 +25,48 @@ const breakdown = function(row, result){
     lines.push(`paper ${sign(result.paper)}  activity ${sign(result.activity)}  bonus ${sign(result.bonus)}`);
     let standing = row.linked ? "linked" : "not linked";
     if (row.s7 === null) standing = "non-member";
-    lines.push(`total ${sign(result.total)}  ${standing}${result.protected ? "  protected" : ""}`);
+    lines.push(`total ${sign(result.total)}  ${standing}${result.protected ? "  officer" : ""}`);
     return "```\n" + lines.join("\n") + "\n```";
 };
 
 /**
  * Evaluation embed for one player
  *
- * @param {{ clan: import("./clans.js").ClanEntry, row: import("./review.js").ReviewRow, result: ReturnType<typeof import("./review.js").scoreMember>, refs: ReturnType<typeof import("./review.js").computeRefs>, cfg: typeof import("./review.js").DEFAULT_REVIEW, profile: any, turf: any, turf14?: { kills: number, games: number, clans: Record<string, number> } | null, member: boolean }} input
+ * @param {{ clan: import("./clans.js").ClanEntry, row: import("./review.js").ReviewRow, result: ReturnType<typeof import("./review.js").scoreMember>, refs: ReturnType<typeof import("./review.js").computeRefs>, cfg: typeof import("./review.js").DEFAULT_REVIEW, profile: any, turf: any, turf14?: { kills: number, games: number, clans: Record<string, number> } | null, dev?: { hackerTagged: boolean, lastRankedMatch: string | null } | null, member: boolean }} input
  * @return {EmbedBuilder}
  */
-export const buildEvaluationEmbed = function({ clan, row, result, refs, cfg, profile, turf, turf14 = null, member }){
+export const buildEvaluationEmbed = function({ clan, row, result, refs, cfg, profile, turf, turf14 = null, dev = null, member }){
     const reasoning = explainMember(row, result, refs, cfg);
     let headline;
-    if (member){
-        headline = `**${result.verdict.toUpperCase()}** · total **${result.total.toFixed(2)}** (watch below ${cfg.thresholds.watch}, kick below ${cfg.thresholds.kick})${result.protected ? " · 🛡️ protected" : ""}`;
+    if (member && result.inactive && !result.grace && row.hasSnapshot !== false){
+        headline = `**${result.verdict.toUpperCase()}** · no turf games in ${TURF_WINDOW_DAYS} days${result.protected ? " · 🛡️ officer, held at watch" : ""}`;
+    }
+    else if (member){
+        headline = `**${result.verdict.toUpperCase()}** · total **${result.total.toFixed(2)}** (watch below ${cfg.thresholds.watch}, kick below ${cfg.thresholds.kick})${result.protected ? " · 🛡️ officer" : ""}`;
     }
     else {
         const would = applicantVerdict(result.verdict);
-        headline = `Would-be verdict: **${would.label}**${would.borderline ? " (borderline)" : ""} · total **${result.total.toFixed(2)}**, accept from ${cfg.thresholds.watch}. Not a member: the 7-day clan score counts as 0, turf is the only activity.`;
+        const label = `Would-be verdict: **${would.label}**${would.borderline ? " (borderline)" : ""}`;
+        if (result.paperOnly) headline = `${label} · judged on paper stats only: no clan, so no turf to judge.`;
+        else if (result.inactive) headline = `${label} · in a clan but no turf games in ${TURF_WINDOW_DAYS} days.`;
+        else headline = `${label} · total **${result.total.toFixed(2)}**, accept from ${cfg.thresholds.watch}. Not a member: the 7-day clan score counts as 0.`;
     }
 
-    const turfLine = `Turf 14 days **${num(row.turf14Kills)}** kills in **${num(row.turf14Games)}** games (median ${num(refs.refTurf)} kills)`;
+    const turfLine = `Turf **${num(row.turf14Kills)}** kills in **${num(row.turf14Games)}** games on **${row.turf14Days ?? 0}** of ${TURF_WINDOW_DAYS} days (median ${num(refs.refTurf)} kills)`;
     const playedFor = turf14 && Object.keys(turf14.clans).length
         ? `, played for ${Object.entries(turf14.clans).map(([c, g]) => `[${c}] ${g} games`).join(", ")}`
         : "";
     const recent = member ? [
-        `7-day clan score **${num(row.s7)}** (median ${num(refs.refS7)})`,
         turfLine,
+        `7-day clan score **${num(row.s7)}** (median ${num(refs.refS7)})`,
         row.score14Delta === null ? "14-day score gain: no snapshot from 14 days ago yet" : `14-day score gain **${num(row.score14Delta)}** (median ${num(refs.refDelta)})`,
-    ].join("\n") : [
-        "7-day clan score: members only",
+    ] : [
         turfLine + playedFor,
-    ].join("\n");
+        "7-day clan score: members only",
+    ];
+    if (dev){
+        recent.push(`Last ranked match **${dev.lastRankedMatch ? dev.lastRankedMatch.slice(0, 10) : "none"}**${dev.hackerTagged ? " · ⚠️ **tagged as hacker**" : " · not tagged as hacker"}`);
+    }
 
     const embed = new EmbedBuilder()
         .setTitle(`🔎┃Evaluation: ${row.playerName} for [${clan.name}]`)
@@ -67,7 +76,7 @@ export const buildEvaluationEmbed = function({ clan, row, result, refs, cfg, pro
         .addFields(
             { name: "Stats", value: statsText(profile, clan.name) },
             { name: "Turf (this season)", value: turfText(turf) },
-            { name: member ? `Last 14 days in [${clan.name}]` : "Last 14 days", value: recent },
+            { name: member ? `Last 14 days in [${clan.name}]` : "Last 14 days", value: recent.join("\n") },
             { name: "Score breakdown", value: breakdown(row, result) },
             { name: "Reasoning", value: reasoning.map(l => `• ${l}`).join("\n").slice(0, 1024) },
         )
