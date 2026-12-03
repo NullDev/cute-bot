@@ -31,8 +31,7 @@ export default {
         try {
             const cfg = turfSettings();
             const maps = await fetchTurfAssessment(api, clan, cfg);
-            // on demand: the headline and map lines without the role ping
-            const { content, embed } = composeTurfReport(maps, cfg, new Date(), Number.POSITIVE_INFINITY);
+            const { content, embed } = composeTurfReport(maps, cfg);
             await interaction.editReply({ content, embeds: [embed], allowedMentions: { parse: [] } });
         }
         catch (e){

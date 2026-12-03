@@ -17,7 +17,6 @@ export const DEFAULT_TURF = Object.freeze({
     hold_position: 2,
     close_margin: 150,
     give_up_deficit: 1000,
-    max_pings_per_day: 3,
 });
 
 /**
@@ -202,34 +201,19 @@ export const headline = function(maps, cfg){
 };
 
 /**
- * Role mention prefix when action is needed and the daily ping budget allows it, empty otherwise
- *
- * @param {boolean} needed
- * @param {{ pingsToday: number, cfg: { max_pings_per_day: number } }} [budget]
- * @return {string}
- */
-export const ping = function(needed, budget = { pingsToday: 0, cfg: DEFAULT_TURF }){
-    if (!needed || !config.ids.clan.turf_role) return "";
-    if (budget.pingsToday >= budget.cfg.max_pings_per_day) return "";
-    return `<@&${config.ids.clan.turf_role}> `;
-};
-
-/**
  * The full status message
  *
  * @param {MapAssessment[]} maps
  * @param {{ hold_position: number }} cfg
  * @param {Date} [now=new Date()]
- * @param {number} [pingsToday=0] role pings already sent today, for the daily cap
- * @return {{ content: string, embed: EmbedBuilder, needed: boolean, pinged: boolean }}
+ * @return {{ content: string, embed: EmbedBuilder, needed: boolean }}
  */
-export const composeTurfReport = function(maps, cfg, now = new Date(), pingsToday = 0){
+export const composeTurfReport = function(maps, cfg, now = new Date()){
     const needed = actionNeeded(maps, cfg);
-    const prefix = ping(needed, { pingsToday, cfg });
     const embed = new EmbedBuilder()
         .setColor(needed ? "Orange" : defaults.embed_color)
         .setDescription(maps.map(m => mapLine(m, cfg)).join("\n") + `\n\n⏳ ${timeLeftText(now)} until the turf day ends`);
-    return { content: prefix + headline(maps, cfg), embed, needed, pinged: !!prefix };
+    return { content: headline(maps, cfg), embed, needed };
 };
 
 /**
@@ -260,7 +244,7 @@ export const alertText = function(a, previous, cfg){
  * Decide what to post this tick: nothing during the quiet period, a report at the configured hours (once per hour and day), and alerts on state changes (once per map and state per day)
  *
  * @param {{ maps: MapAssessment[], previous: Record<number, string>, posted: Set<string>, now: Date, cfg: typeof DEFAULT_TURF }} input
- * @return {{ report: boolean, alerts: Array<{ key: string, text: string, needed: boolean }>, keys: string[] }}
+ * @return {{ report: boolean, alerts: Array<{ key: string, text: string }>, keys: string[] }}
  */
 export const decideTurfPosts = function({ maps, previous, posted, now, cfg }){
     const hour = now.getUTCHours();
@@ -277,7 +261,7 @@ export const decideTurfPosts = function({ maps, previous, posted, now, cfg }){
         if (posted.has(key)) continue;
         const text = alertText(a, prev, cfg);
         if (!text) continue;
-        alerts.push({ key, text, needed: a.state !== "safe" && !outOfReach(a, cfg) });
+        alerts.push({ key, text });
         keys.push(key);
     }
     // a report already says everything, do not repeat it as alerts in the same tick
@@ -324,28 +308,16 @@ export const runTurfWatch = async function(client, { db = getClanDb(), krunker =
     }
 
     let count = 0;
-    const roles = config.ids.clan.turf_role ? [config.ids.clan.turf_role] : [];
     const logKey = db.prepare("insert or ignore into turf_watch_log (day, key, posted_at) values (?, ?, ?)");
-    let pingsToday = db.prepare("select count(*) as c from turf_watch_log where day = ? and key like 'ping:%'").get(day)?.c ?? 0;
     if (decision.report || force){
-        const { content, embed, pinged } = composeTurfReport(maps, cfg, now, pingsToday);
-        await channel.send({ content, embeds: [embed], allowedMentions: { roles, users: [] } });
-        if (pinged){
-            pingsToday++;
-            logKey.run(day, `ping:report:${now.getTime()}`, now.getTime());
-        }
+        const { content, embed } = composeTurfReport(maps, cfg, now);
+        await channel.send({ content, embeds: [embed], allowedMentions: { parse: [] } });
         count++;
     }
     if (decision.alerts.length){
-        // every change of this tick in one message with at most one ping; "we are back" news alone needs nobody
-        const needed = decision.alerts.some(a => a.needed);
-        const prefix = ping(needed, { pingsToday, cfg });
+        // every change of this tick in one message
         const body = decision.alerts.length === 1 ? decision.alerts[0].text : decision.alerts.map(a => `• ${a.text}`).join("\n");
-        await channel.send({ content: prefix + body, allowedMentions: { roles, users: [] } });
-        if (prefix){
-            pingsToday++;
-            logKey.run(day, `ping:alerts:${now.getTime()}`, now.getTime());
-        }
+        await channel.send({ content: body, allowedMentions: { parse: [] } });
         count++;
     }
 

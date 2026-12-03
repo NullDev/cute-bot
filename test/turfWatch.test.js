@@ -1,9 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-    DEFAULT_TURF, mergeStandings, assessTurf, headline, mapLine, alertText, decideTurfPosts, composeTurfReport, timeLeftText, actionNeeded, ping, outOfReach,
+    DEFAULT_TURF, mergeStandings, assessTurf, headline, mapLine, alertText, decideTurfPosts, composeTurfReport, timeLeftText, actionNeeded, outOfReach,
 } from "../src/service/clan/turfWatch.js";
-import { config } from "../config/config.js";
 
 // ========================= //
 // = Copyright (c) NullDev = //
@@ -122,7 +121,6 @@ test("decideTurfPosts reports at the configured hours once and alerts once per m
     const close = safe.map(m => (m.mapName === "Subzero" ? { ...m, state: "close", lead: 21 } : m));
     const alert = decideTurfPosts({ maps: close, previous: { 3: "safe" }, posted: new Set(), now: at(19), cfg: CFG });
     assert.equal(alert.alerts.length, 1);
-    assert.equal(alert.alerts[0].needed, true);
     assert.deepEqual(alert.keys, ["alert:3:close"]);
     const dup = decideTurfPosts({ maps: close, previous: { 3: "safe" }, posted: new Set(["alert:3:close"]), now: at(19), cfg: CFG });
     assert.equal(dup.alerts.length, 0);
@@ -133,10 +131,9 @@ test("decideTurfPosts reports at the configured hours once and alerts once per m
     const early = decideTurfPosts({ maps: close, previous: { 3: "safe" }, posted: new Set(), now: at(2), cfg: { ...CFG, report_hours_utc: [2] } });
     assert.deepEqual(early, { report: false, alerts: [], keys: [] });
 
-    // a recovery alone needs nobody
+    // a recovery is announced too
     const back = decideTurfPosts({ maps: safe, previous: { 2: "lost" }, posted: new Set(), now: at(19), cfg: CFG });
     assert.equal(back.alerts.length, 1);
-    assert.equal(back.alerts[0].needed, false);
 });
 
 test("the report carries the map lines and the time left", () => {
@@ -149,24 +146,6 @@ test("the report carries the map lines and the time left", () => {
     const desc = embed.toJSON().description ?? "";
     assert.ok(desc.includes("**Burg**: #2 with 1,101 kills, 272 ahead of SIBU"), desc);
     assert.ok(desc.includes("⏳ 2h 10m until the turf day ends"), desc);
-});
-
-test("role pings stop after the daily budget", () => {
-    const saved = config.ids.clan.turf_role;
-    config.ids.clan.turf_role = "role1";
-    try {
-        const cfg = { ...DEFAULT_TURF, max_pings_per_day: 2 };
-        assert.equal(ping(false, { pingsToday: 0, cfg }), "", "nothing needed, no ping");
-        assert.equal(ping(true, { pingsToday: 0, cfg }), "<@&role1> ");
-        assert.equal(ping(true, { pingsToday: 1, cfg }), "<@&role1> ");
-        assert.equal(ping(true, { pingsToday: 2, cfg }), "", "budget spent");
-        const tight = assessTurf(standings(), { hold_position: 2, close_margin: 400 });
-        assert.equal(composeTurfReport(tight, cfg, new Date(), 2).pinged, false);
-        assert.equal(composeTurfReport(tight, cfg, new Date(), 0).pinged, true);
-    }
-    finally {
-        config.ids.clan.turf_role = saved;
-    }
 });
 
 test("the shipped close margin is 150 kills", () => {
@@ -186,9 +165,8 @@ test("hopeless lost maps are out of reach and do not count as action needed", ()
     assert.match(mapLine(hopeless, CFG), /out of reach today/);
 });
 
-test("the shipped schedule is quiet until 16:00 UTC with reports at 18 and 22 and three pings", () => {
+test("the shipped schedule is quiet until 16:00 UTC with reports at 18 and 22", () => {
     assert.equal(DEFAULT_TURF.quiet_until_hour_utc, 16);
     assert.deepEqual(DEFAULT_TURF.report_hours_utc, [18, 22]);
-    assert.equal(DEFAULT_TURF.max_pings_per_day, 3);
 });
 
