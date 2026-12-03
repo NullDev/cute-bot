@@ -20,7 +20,6 @@ export default {
             applications_channel: "",
             clan_category: "",
             clan_general: "",
-            turf_role: "",
         },
     },
     clan: {
@@ -42,7 +41,6 @@ export default {
             hold_position: 2,
             close_margin: 150,
             give_up_deficit: 1000,
-            max_pings_per_day: 3,
         },
         // turf decides: no turf games in 14 days is a kick (officers from protect.rank are held at watch)
         review: {
